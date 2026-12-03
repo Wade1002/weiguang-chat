@@ -40,7 +40,7 @@ function setChatHeader(name, emoji = '🐻') {
 }
 
 function setNickname(name) {
-  $('nicknameText').textContent = name || '給自己一個暱稱';
+  $('nicknameInput').value = name || '';
 }
 
 function escapeHtml(value) {
@@ -198,8 +198,13 @@ async function ensureProfile() {
     $('ownGender').focus();
     return false;
   }
-  const nickname = $('nicknameText').textContent.trim();
-  const safeNickname = nickname && nickname !== '給自己一個暱稱' ? nickname : '微光使用者';
+  const nickname = $('nicknameInput').value.trim();
+  if (!nickname) {
+    toast('請輸入匿名暱稱。');
+    $('nicknameInput').focus();
+    return false;
+  }
+  const safeNickname = nickname.slice(0, 30);
   const nextProfile = {
     user_id: user.id,
     nickname: safeNickname.slice(0, 30),
@@ -210,6 +215,8 @@ async function ensureProfile() {
   const { data, error } = await supabase.from('profiles').upsert(nextProfile, { onConflict: 'user_id' }).select().single();
   if (error) throw error;
   profile = data;
+  localStorage.removeItem('whisper_profile_draft');
+  $('profileSaveStatus').textContent = '已儲存';
   return true;
 }
 
@@ -290,6 +297,17 @@ async function loadProfile() {
       if (avatar?.signedUrl) $('avatarBox').innerHTML = `<img src="${escapeHtml(avatar.signedUrl)}" alt="頭貼">`;
     }
   }
+  const draftText = localStorage.getItem('whisper_profile_draft');
+  if (draftText) {
+    try {
+      const draft = JSON.parse(draftText);
+      if (draft.nickname !== undefined) $('nicknameInput').value = draft.nickname;
+      if (draft.bio !== undefined) $('bio').value = draft.bio;
+      if (draft.gender !== undefined) $('ownGender').value = draft.gender;
+      if (draft.looking_for) updatePreference(draft.looking_for);
+      $('profileSaveStatus').textContent = '有尚未儲存的修改';
+    } catch { localStorage.removeItem('whisper_profile_draft'); }
+  }
 }
 
 async function initialize() {
@@ -324,31 +342,43 @@ document.querySelectorAll('[data-group="gender"]').forEach((chip) => {
   });
 });
 
-document.getElementById('age').addEventListener('input', (event) => {
-  $('ageLabel').textContent = `18 – ${event.target.value} 歲`;
-});
 document.getElementById('matchBtn').addEventListener('click', startMatching);
-document.getElementById('editName').addEventListener('click', async () => {
-  const name = prompt('輸入你的匿名暱稱', profile?.nickname || '小太陽');
-  if (!name?.trim()) return;
-  setNickname(name.trim());
-  if (user && $('ownGender').value) {
-    try { await ensureProfile(); toast('暱稱已儲存'); }
-    catch (error) { toast(error.message || '暱稱儲存失敗。'); }
+function saveProfileDraft() {
+  const draft = {
+    nickname: $('nicknameInput').value,
+    bio: $('bio').value,
+    gender: $('ownGender').value,
+    looking_for: selectedLookingFor()
+  };
+  localStorage.setItem('whisper_profile_draft', JSON.stringify(draft));
+  $('profileSaveStatus').textContent = '有尚未儲存的修改';
+}
+
+$('nicknameInput').addEventListener('input', saveProfileDraft);
+$('bio').addEventListener('input', saveProfileDraft);
+$('ownGender').addEventListener('change', saveProfileDraft);
+$('saveProfileBtn').addEventListener('click', async () => {
+  if (!user) {
+    saveProfileDraft();
+    toast('正在連線，修改已暫存在此裝置，稍後請再按儲存。');
+    return;
+  }
+  const button = $('saveProfileBtn');
+  button.disabled = true;
+  button.textContent = '儲存中…';
+  try {
+    const saved = await ensureProfile();
+    if (saved) toast('暱稱與自我介紹已儲存。');
+  } catch (error) {
+    console.error('儲存個人資料失敗', error);
+    $('profileSaveStatus').textContent = '儲存失敗，請確認性別與網路連線後重試';
+    toast('個人資料儲存失敗，請稍後再試。');
+  } finally {
+    button.disabled = false;
+    button.textContent = '儲存';
   }
 });
-$('ownGender').addEventListener('change', async () => {
-  if (user && $('ownGender').value) {
-    try { await ensureProfile(); toast('個人資料已儲存'); }
-    catch (error) { toast(error.message || '個人資料儲存失敗。'); }
-  }
-});
-$('bio').addEventListener('change', async () => {
-  if (user && $('ownGender').value) {
-    try { await ensureProfile(); toast('自我介紹已儲存'); }
-    catch (error) { toast(error.message || '自我介紹儲存失敗。'); }
-  }
-});
+
 $('avatarBox').addEventListener('click', () => $('avatarFile').click());
 $('avatarFile').addEventListener('change', (event) => {
   const file = event.target.files?.[0];
