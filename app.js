@@ -14,6 +14,7 @@ const messageInput = $('messageInput');
 let toastTimer;
 let user = null;
 let profile = null;
+let pendingAvatarFile = null;
 let activeRoomId = null;
 let partner = null;
 let matchTimer = null;
@@ -38,8 +39,19 @@ function setChatStatus(text, online = false) {
   if (status) status.innerHTML = `<i class="${online ? 'online-dot' : ''}"></i>${text}`;
 }
 
-function setChatHeader(name) {
+function setChatHeader(name, bio = '', avatarUrl = null) {
   $('peerName').textContent = name;
+  $('peerBio').textContent = bio || '對方還沒有填寫自我介紹。';
+  $('peerBio').title = bio || '';
+  $('peerAvatar').replaceChildren();
+  if (avatarUrl) {
+    const image = document.createElement('img');
+    image.src = avatarUrl;
+    image.alt = `${name} 的頭貼`;
+    $('peerAvatar').append(image);
+  } else {
+    $('peerAvatar').textContent = name.slice(0, 1) || '？';
+  }
 }
 
 function setNickname(name) {
@@ -360,7 +372,12 @@ async function activateRoom(result) {
   matchTimer = null;
   matchButton.disabled = false;
   matchButton.textContent = '已配對';
-  setChatHeader(partner.nickname);
+  let avatarUrl = null;
+  if (partner.avatar_path) {
+    try { avatarUrl = await signedMediaUrl(partner.avatar_path); }
+    catch (error) { console.error('載入對方頭貼失敗', error); }
+  }
+  setChatHeader(partner.nickname, partner.bio, avatarUrl);
   setChatStatus('已配對，現在可以聊天', true);
   await loadMessages();
   await subscribeToRoom();
@@ -400,11 +417,23 @@ async function ensureProfile() {
     nickname: safeNickname.slice(0, 30),
     gender,
     looking_for: selectedLookingFor(),
-    bio: $('bio').value.trim().slice(0, 80) || null
+    bio: $('bio').value.trim().slice(0, 80) || null,
+    avatar_path: profile?.avatar_path || null
   };
+  if (pendingAvatarFile) {
+    const avatarPath = `avatars/${user.id}/${crypto.randomUUID()}.${extensionFor(pendingAvatarFile)}`;
+    const { error: uploadError } = await supabase.storage.from(MEDIA_BUCKET).upload(avatarPath, pendingAvatarFile, {
+      contentType: pendingAvatarFile.type,
+      upsert: false,
+      cacheControl: '3600'
+    });
+    if (uploadError) throw uploadError;
+    nextProfile.avatar_path = avatarPath;
+  }
   const { data, error } = await supabase.from('profiles').upsert(nextProfile, { onConflict: 'user_id' }).select().single();
   if (error) throw error;
   profile = data;
+  pendingAvatarFile = null;
   localStorage.removeItem('whisper_profile_draft');
   $('profileSaveStatus').textContent = '已儲存';
   return true;
@@ -593,8 +622,10 @@ $('avatarFile').addEventListener('change', (event) => {
   if (!['image/jpeg', 'image/png', 'image/webp', 'image/gif'].includes(file.type)) return toast('請選擇 JPG、PNG、WebP 或 GIF 圖片。');
   if (file.size > MAX_FILE_SIZE) return toast('頭貼請控制在 5 MB 內。');
   const url = URL.createObjectURL(file);
+  pendingAvatarFile = file;
   $('avatarBox').innerHTML = `<img src="${escapeHtml(url)}" alt="頭貼預覽">`;
-  toast('頭貼目前只在這個瀏覽器預覽；聊天媒體可正常傳送。');
+  $('profileSaveStatus').textContent = '頭貼尚未儲存';
+  toast('頭貼已選擇，按「儲存」後配對對象就能看到。');
 });
 $('sendBtn').addEventListener('click', () => { void sendText(); });
 messageInput.addEventListener('keydown', (event) => {
