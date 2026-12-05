@@ -636,6 +636,4 @@ $('voiceBtn').addEventListener('click', async () => {
     toast(error.name === 'NotAllowedError' ? '請允許瀏覽器使用麥克風。' : '無法啟動錄音。');
   }
 });
-document.querySelector('.headright').addEventListener('click', showSetupScreen);
-
 void initialize();
