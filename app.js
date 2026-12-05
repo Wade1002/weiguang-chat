@@ -38,9 +38,8 @@ function setChatStatus(text, online = false) {
   if (status) status.innerHTML = `<i class="${online ? 'online-dot' : ''}"></i>${text}`;
 }
 
-function setChatHeader(name, emoji = '🐻') {
+function setChatHeader(name) {
   $('peerName').textContent = name;
-  $('peerEmoji').textContent = emoji;
 }
 
 function setNickname(name) {
@@ -92,13 +91,6 @@ async function renderMessage(message) {
   const time = document.createElement('span');
   time.className = 'time';
   time.textContent = messageTime(message.created_at);
-
-  if (!mine) {
-    const avatar = document.createElement('div');
-    avatar.className = 'mini-peer';
-    avatar.textContent = '🐻';
-    row.append(avatar);
-  }
 
   if (message.message_type === 'text') {
     const bubble = document.createElement('div');
@@ -193,7 +185,7 @@ function handlePartnerLeft() {
   $('voiceBtn').classList.remove('recording');
   setChatStatus('對方已離開聊天室');
   $('partnerLeftNotice').hidden = false;
-  ['messageInput', 'sendBtn', 'photoBtn', 'voiceBtn', 'emojiBtn'].forEach((id) => { $(id).disabled = true; });
+  ['messageInput', 'sendBtn', 'photoBtn', 'voiceBtn'].forEach((id) => { $(id).disabled = true; });
   toast('對方已離開，可以繼續配對下一位。');
 }
 
@@ -214,7 +206,7 @@ async function startNextMatch() {
     partnerPresenceSeen = false;
     renderedMessageIds.clear();
     $('partnerLeftNotice').hidden = true;
-    ['messageInput', 'sendBtn', 'photoBtn', 'voiceBtn', 'emojiBtn'].forEach((id) => { $(id).disabled = false; });
+    ['messageInput', 'sendBtn', 'photoBtn', 'voiceBtn'].forEach((id) => { $(id).disabled = false; });
     setChatHeader('尚未配對');
     setChatStatus('正在尋找下一位');
     renderEmptyState('正在尋找下一位聊天對象…');
@@ -239,6 +231,9 @@ async function leaveCurrentChat() {
     const { error } = await supabase.rpc('leave_chat_room', { p_room_id: roomId });
     if (error) throw error;
     clearTimeout(partnerLeaveTimer);
+    if (recorder?.state === 'recording') recorder.stop();
+    $('voiceBtn').textContent = '♫';
+    $('voiceBtn').classList.remove('recording');
     if (messageChannel) {
       try { await supabase.removeChannel(messageChannel); }
       catch (error) { console.warn('離開聊天室後清理即時連線失敗', error); }
@@ -260,6 +255,44 @@ async function leaveCurrentChat() {
   } finally {
     leaveButton.disabled = false;
     leaveButton.textContent = '離開聊天室';
+  }
+}
+
+async function blockCurrentPartner() {
+  if (!activeRoomId || !partner) return;
+  if (!window.confirm('封鎖後，30 分鐘內不會再配對到這位使用者。確定封鎖並離開聊天室嗎？')) return;
+  const blockButton = $('blockPartnerBtn');
+  const roomId = activeRoomId;
+  blockButton.disabled = true;
+  blockButton.textContent = '封鎖中…';
+  try {
+    const { error } = await supabase.rpc('block_chat_partner', { p_room_id: roomId });
+    if (error) throw error;
+    clearTimeout(partnerLeaveTimer);
+    if (recorder?.state === 'recording') recorder.stop();
+    $('voiceBtn').textContent = '♫';
+    $('voiceBtn').classList.remove('recording');
+    if (messageChannel) {
+      try { await supabase.removeChannel(messageChannel); }
+      catch (error) { console.warn('封鎖後清理即時連線失敗', error); }
+    }
+    messageChannel = null;
+    activeRoomId = null;
+    partner = null;
+    partnerLeft = false;
+    partnerPresenceSeen = false;
+    $('partnerLeftNotice').hidden = true;
+    setChatHeader('尚未配對');
+    setChatStatus('尚未配對');
+    renderEmptyState('選擇配對對象後，按下開始匿名配對。');
+    showSetupScreen();
+    toast('已封鎖此使用者，30 分鐘內不會再配對到。');
+  } catch (error) {
+    console.error('封鎖使用者失敗', error);
+    toast(error.message || '封鎖失敗，請再試一次。');
+  } finally {
+    blockButton.disabled = false;
+    blockButton.textContent = '封鎖';
   }
 }
 
@@ -294,7 +327,7 @@ function showChatScreen() {
   document.getElementById("chatPanel").hidden = false;
   document.body.classList.remove("setup-mode");
   document.body.classList.add("chat-mode");
-  matchButton.textContent = "✦　已配對";
+  matchButton.textContent = "已配對";
   document.getElementById("matchStatus").textContent = "";
 }
 
@@ -303,7 +336,7 @@ function showSetupScreen() {
   document.getElementById("setupPanel").hidden = false;
   document.body.classList.remove("chat-mode");
   document.body.classList.add("setup-mode");
-  matchButton.textContent = "✦　開始匿名配對";
+  matchButton.textContent = "開始匿名配對";
   matchButton.disabled = false;
   document.getElementById("matchStatus").textContent = "";
 }
@@ -313,7 +346,7 @@ async function activateRoom(result) {
   partnerPresenceSeen = false;
   clearTimeout(partnerLeaveTimer);
   $('partnerLeftNotice').hidden = true;
-  ['messageInput', 'sendBtn', 'photoBtn', 'voiceBtn', 'emojiBtn'].forEach((id) => { $(id).disabled = false; });
+  ['messageInput', 'sendBtn', 'photoBtn', 'voiceBtn'].forEach((id) => { $(id).disabled = false; });
   showChatScreen();
   document.getElementById("matchStatus").textContent = "";
   activeRoomId = result.matched_room_id;
@@ -326,7 +359,7 @@ async function activateRoom(result) {
   clearInterval(matchTimer);
   matchTimer = null;
   matchButton.disabled = false;
-  matchButton.textContent = '✦　已配對';
+  matchButton.textContent = '已配對';
   setChatHeader(partner.nickname);
   setChatStatus('已配對，現在可以聊天', true);
   await loadMessages();
@@ -385,21 +418,21 @@ async function startMatching() {
     const ready = await ensureProfile();
     if (!ready) return;
     matchButton.disabled = true;
-    matchButton.textContent = '⌕　正在尋找聊天對象…';
+    matchButton.textContent = '正在尋找聊天對象…';
     document.getElementById('matchStatus').textContent = '正在替你尋找聊天對象，配對成功後會自動進入聊天室。';
     renderEmptyState('正在配對中，請稍候…');
     await pollForMatch();
     if (!activeRoomId) {
-      matchButton.textContent = '⌕　繼續尋找聊天對象…';
+      matchButton.textContent = '繼續尋找聊天對象…';
       matchTimer = setInterval(async () => {
         try { await pollForMatch(); }
-        catch (error) { console.error(error); clearInterval(matchTimer); matchTimer = null; matchButton.disabled = false; matchButton.textContent = '✦　開始匿名配對'; document.getElementById('matchStatus').textContent = '配對遇到問題，請再試一次。'; toast('配對遇到問題，請再試一次。'); }
+        catch (error) { console.error(error); clearInterval(matchTimer); matchTimer = null; matchButton.disabled = false; matchButton.textContent = '開始匿名配對'; document.getElementById('matchStatus').textContent = '配對遇到問題，請再試一次。'; toast('配對遇到問題，請再試一次。'); }
       }, 2500);
     }
   } catch (error) {
     console.error('配對失敗', error);
     matchButton.disabled = false;
-    matchButton.textContent = '✦　開始匿名配對';
+    matchButton.textContent = '開始匿名配對';
     setChatStatus('連線遇到問題');
     document.getElementById('matchStatus').textContent = '連線遇到問題，請稍後再試。';
     toast(error.message || '配對失敗，請稍後再試。');
@@ -508,6 +541,7 @@ document.getElementById('matchBtn').addEventListener('click', () => {
   else void startMatching();
 });
 document.getElementById('leaveChatBtn').addEventListener('click', () => { void leaveCurrentChat(); });
+document.getElementById('blockPartnerBtn').addEventListener('click', () => { void blockCurrentPartner(); });
 document.getElementById('nextMatchBtn').addEventListener('click', () => { void startNextMatch(); });
 function saveProfileDraft() {
   const draft = {
@@ -592,7 +626,6 @@ $('voiceBtn').addEventListener('click', async () => {
     toast(error.name === 'NotAllowedError' ? '請允許瀏覽器使用麥克風。' : '無法啟動錄音。');
   }
 });
-$('emojiBtn').addEventListener('click', () => { messageInput.value += '☺'; messageInput.focus(); });
 document.querySelector('.headright').addEventListener('click', showSetupScreen);
 
 void initialize();
