@@ -45,3 +45,23 @@ begin
   end if;
 end;
 $$;
+
+-- Let each user permanently delete only files in their own avatar folder.
+do $$
+begin
+  if not exists (
+    select 1 from pg_policies
+    where schemaname = 'storage'
+      and tablename = 'objects'
+      and policyname = 'profile_avatar_delete_own'
+  ) then
+    create policy profile_avatar_delete_own
+      on storage.objects for delete to authenticated
+      using (
+        bucket_id = 'chat-media'
+        and (storage.foldername(name))[1] = 'avatars'
+        and (storage.foldername(name))[2] = auth.uid()::text
+      );
+  end if;
+end;
+$$;

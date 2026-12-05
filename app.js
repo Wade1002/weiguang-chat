@@ -58,6 +58,10 @@ function setNickname(name) {
   $('nicknameInput').value = name || '';
 }
 
+function updateAvatarControls() {
+  $('removeAvatarBtn').disabled = !(pendingAvatarFile || profile?.avatar_path);
+}
+
 function escapeHtml(value) {
   return String(value ?? '').replace(/[&<>"']/g, (char) => ({
     '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'
@@ -434,6 +438,8 @@ async function ensureProfile() {
   if (error) throw error;
   profile = data;
   pendingAvatarFile = null;
+  $('avatarFile').value = '';
+  updateAvatarControls();
   localStorage.removeItem('whisper_profile_draft');
   $('profileSaveStatus').textContent = '已儲存';
   return true;
@@ -527,6 +533,7 @@ async function loadProfile() {
       if (avatar?.signedUrl) $('avatarBox').innerHTML = `<img src="${escapeHtml(avatar.signedUrl)}" alt="頭貼">`;
     }
   }
+  updateAvatarControls();
   const draftText = localStorage.getItem('whisper_profile_draft');
   if (draftText) {
     try {
@@ -624,8 +631,37 @@ $('avatarFile').addEventListener('change', (event) => {
   const url = URL.createObjectURL(file);
   pendingAvatarFile = file;
   $('avatarBox').innerHTML = `<img src="${escapeHtml(url)}" alt="頭貼預覽">`;
+  updateAvatarControls();
   $('profileSaveStatus').textContent = '頭貼尚未儲存';
   toast('頭貼已選擇，按「儲存」後配對對象就能看到。');
+});
+$('removeAvatarBtn').addEventListener('click', async () => {
+  if (!(pendingAvatarFile || profile?.avatar_path)) return;
+  if (!window.confirm('確定刪除目前的頭貼嗎？刪除後無法復原。')) return;
+  const button = $('removeAvatarBtn');
+  const savedPath = profile?.avatar_path;
+  button.disabled = true;
+  button.textContent = '刪除中…';
+  try {
+    if (savedPath) {
+      const { error: removeError } = await supabase.storage.from(MEDIA_BUCKET).remove([savedPath]);
+      if (removeError) throw removeError;
+      const { error: profileError } = await supabase.from('profiles').update({ avatar_path: null }).eq('user_id', user.id);
+      if (profileError) throw profileError;
+      profile = { ...profile, avatar_path: null };
+    }
+    pendingAvatarFile = null;
+    $('avatarFile').value = '';
+    $('avatarBox').textContent = '＋';
+    $('profileSaveStatus').textContent = '頭貼已刪除';
+    toast('頭貼已刪除。');
+  } catch (error) {
+    console.error('刪除頭貼失敗', error);
+    toast(error.message || '頭貼刪除失敗，請稍後再試。');
+  } finally {
+    button.textContent = '刪除頭貼';
+    updateAvatarControls();
+  }
 });
 $('sendBtn').addEventListener('click', () => { void sendText(); });
 messageInput.addEventListener('keydown', (event) => {
