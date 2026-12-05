@@ -159,7 +159,16 @@ async function subscribeToRoom() {
     });
 }
 
+function showChatScreen() {
+  document.getElementById("setupPanel").hidden = true;
+  document.getElementById("chatPanel").hidden = false;
+  document.body.classList.remove("setup-mode");
+  document.body.classList.add("chat-mode");
+}
+
 async function activateRoom(result) {
+  showChatScreen();
+  document.getElementById("matchStatus").textContent = "";
   activeRoomId = result.matched_room_id;
   partner = {
     nickname: result.partner_nickname || '今天的陌生人',
@@ -228,14 +237,14 @@ async function startMatching() {
     if (!ready) return;
     matchButton.disabled = true;
     matchButton.textContent = '⌕　正在尋找聊天對象…';
-    setChatStatus('正在匿名配對，找到對象後會自動進入聊天室');
+    document.getElementById('matchStatus').textContent = '正在替你尋找聊天對象，配對成功後會自動進入聊天室。';
     renderEmptyState('正在配對中，請稍候…');
     await pollForMatch();
     if (!activeRoomId) {
       matchButton.textContent = '⌕　繼續尋找聊天對象…';
       matchTimer = setInterval(async () => {
         try { await pollForMatch(); }
-        catch (error) { console.error(error); clearInterval(matchTimer); matchTimer = null; matchButton.disabled = false; toast('配對遇到問題，請再試一次。'); }
+        catch (error) { console.error(error); clearInterval(matchTimer); matchTimer = null; matchButton.disabled = false; matchButton.textContent = '✦　開始匿名配對'; document.getElementById('matchStatus').textContent = '配對遇到問題，請再試一次。'; toast('配對遇到問題，請再試一次。'); }
       }, 2500);
     }
   } catch (error) {
@@ -243,6 +252,7 @@ async function startMatching() {
     matchButton.disabled = false;
     matchButton.textContent = '✦　開始匿名配對';
     setChatStatus('連線遇到問題');
+    document.getElementById('matchStatus').textContent = '連線遇到問題，請稍後再試。';
     toast(error.message || '配對失敗，請稍後再試。');
   }
 }
