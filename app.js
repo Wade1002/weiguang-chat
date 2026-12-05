@@ -164,6 +164,19 @@ function showChatScreen() {
   document.getElementById("chatPanel").hidden = false;
   document.body.classList.remove("setup-mode");
   document.body.classList.add("chat-mode");
+  matchButton.textContent = "✦　已配對";
+  document.getElementById("matchStatus").textContent = "";
+}
+
+function showSetupScreen() {
+  document.getElementById("chatPanel").hidden = true;
+  document.getElementById("setupPanel").hidden = false;
+  document.body.classList.remove("chat-mode");
+  document.body.classList.add("setup-mode");
+  if (activeRoomId) {
+    matchButton.textContent = "↩　返回目前聊天室";
+    document.getElementById("matchStatus").textContent = "你仍在聊天室中，點擊下方按鈕可回到對話。";
+  }
 }
 
 async function activateRoom(result) {
