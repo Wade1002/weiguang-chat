@@ -611,11 +611,21 @@ $('voiceBtn').addEventListener('click', async () => {
   try {
     const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
     recordingChunks = [];
-    recorder = new MediaRecorder(stream);
+    const mimeCandidates = ['audio/mp4', 'audio/webm;codecs=opus', 'audio/webm', 'audio/ogg;codecs=opus'];
+    const preferredMime = mimeCandidates.find((mimeType) => MediaRecorder.isTypeSupported?.(mimeType)) || '';
+    recorder = preferredMime ? new MediaRecorder(stream, { mimeType: preferredMime }) : new MediaRecorder(stream);
+    const currentRecorder = recorder;
     recorder.ondataavailable = (event) => { if (event.data.size) recordingChunks.push(event.data); };
     recorder.onstop = async () => {
       stream.getTracks().forEach((track) => track.stop());
-      const file = new File(recordingChunks, `voice-${Date.now()}.webm`, { type: recorder.mimeType || 'audio/webm' });
+      const recordedType = recordingChunks.find((chunk) => chunk.type)?.type || currentRecorder.mimeType || preferredMime;
+      if (!recordedType || !recordingChunks.length) {
+        toast('沒有錄到可傳送的語音，請再試一次。');
+        return;
+      }
+      const audioType = recordedType.split(';')[0];
+      const extension = extensionFor({ type: audioType, name: '' });
+      const file = new File(recordingChunks, `voice-${Date.now()}.${extension}`, { type: audioType });
       await sendMedia(file, 'audio');
     };
     recorder.start();
