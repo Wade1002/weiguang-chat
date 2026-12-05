@@ -414,10 +414,17 @@ async function startMatching() {
   if (!user) return toast('連線尚未完成，請稍後再試。');
   if (activeRoomId) return toast('你目前已在聊天室中。');
   unlockMatchSound();
+  matchButton.disabled = true;
+  matchButton.textContent = '準備配對中…';
   try {
     const ready = await ensureProfile();
-    if (!ready) return;
-    matchButton.disabled = true;
+    if (!ready) {
+      matchButton.disabled = false;
+      matchButton.textContent = '開始匿名配對';
+      return;
+    }
+    const { error: resetError } = await supabase.rpc('prepare_fresh_match');
+    if (resetError) throw resetError;
     matchButton.textContent = '正在尋找聊天對象…';
     document.getElementById('matchStatus').textContent = '正在替你尋找聊天對象，配對成功後會自動進入聊天室。';
     renderEmptyState('正在配對中，請稍候…');
