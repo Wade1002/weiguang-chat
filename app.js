@@ -18,6 +18,10 @@ let activeRoomId = null;
 let partner = null;
 let matchTimer = null;
 let messageChannel = null;
+let partnerPresenceSeen = false;
+let partnerLeft = false;
+let partnerLeaveTimer = null;
+let matchAudioContext = null;
 let recorder = null;
 let recordingChunks = [];
 const renderedMessageIds = new Set();
@@ -149,14 +153,102 @@ async function loadMessages() {
 
 async function subscribeToRoom() {
   if (messageChannel) await supabase.removeChannel(messageChannel);
+  partnerPresenceSeen = false;
+  const roomId = activeRoomId;
   messageChannel = supabase
-    .channel(`room-${activeRoomId}`)
+    .channel(`room-${roomId}`, { config: { presence: { key: user.id } } })
     .on('postgres_changes', {
-      event: 'INSERT', schema: 'public', table: 'messages', filter: `room_id=eq.${activeRoomId}`
+      event: 'INSERT', schema: 'public', table: 'messages', filter: `room_id=eq.${roomId}`
     }, ({ new: message }) => { void renderMessage(message); })
-    .subscribe((status) => {
-      if (status === 'SUBSCRIBED') setChatStatus('即時聊天已連線', true);
+    .on('presence', { event: 'sync' }, () => {
+      const presence = messageChannel?.presenceState() || {};
+      if (Object.entries(presence).some(([key, entries]) => key !== user.id && entries.length)) partnerPresenceSeen = true;
+    })
+    .on('presence', { event: 'join' }, ({ key }) => {
+      if (key !== user.id) partnerPresenceSeen = true;
+    })
+    .on('presence', { event: 'leave' }, ({ key }) => {
+      if (key !== user.id) handlePartnerLeft();
+    })
+    .subscribe(async (status) => {
+      if (status !== 'SUBSCRIBED') return;
+      setChatStatus('即時聊天已連線', true);
+      const { error } = await messageChannel.track({ user_id: user.id });
+      if (error) console.error('聊天室狀態同步失敗', error);
+      clearTimeout(partnerLeaveTimer);
+      partnerLeaveTimer = setTimeout(() => {
+        const presence = messageChannel?.presenceState() || {};
+        const hasPartner = Object.entries(presence).some(([key, entries]) => key !== user.id && entries.length);
+        if (activeRoomId === roomId && partnerPresenceSeen && !hasPartner) handlePartnerLeft();
+      }, 20000);
     });
+}
+
+function handlePartnerLeft() {
+  if (!activeRoomId || partnerLeft) return;
+  partnerLeft = true;
+  clearTimeout(partnerLeaveTimer);
+  setChatStatus('對方已離開聊天室');
+  $('partnerLeftNotice').hidden = false;
+  ['messageInput', 'sendBtn', 'photoBtn', 'voiceBtn', 'emojiBtn'].forEach((id) => { $(id).disabled = true; });
+  toast('對方已離開，可以繼續配對下一位。');
+}
+
+async function startNextMatch() {
+  if (!activeRoomId || !partnerLeft) return;
+  const nextButton = $('nextMatchBtn');
+  nextButton.disabled = true;
+  nextButton.textContent = '正在準備下一位…';
+  try {
+    const { error } = await supabase.rpc('leave_chat_room', { p_room_id: activeRoomId });
+    if (error) throw error;
+    clearTimeout(partnerLeaveTimer);
+    if (messageChannel) await supabase.removeChannel(messageChannel);
+    messageChannel = null;
+    activeRoomId = null;
+    partner = null;
+    partnerLeft = false;
+    partnerPresenceSeen = false;
+    renderedMessageIds.clear();
+    $('partnerLeftNotice').hidden = true;
+    ['messageInput', 'sendBtn', 'photoBtn', 'voiceBtn', 'emojiBtn'].forEach((id) => { $(id).disabled = false; });
+    setChatHeader('尚未配對');
+    setChatStatus('正在尋找下一位');
+    renderEmptyState('正在尋找下一位聊天對象…');
+    showSetupScreen();
+    await startMatching();
+  } catch (error) {
+    console.error('下一位配對失敗', error);
+    nextButton.disabled = false;
+    nextButton.textContent = '繼續配對下一位';
+    toast(error.message || '無法開始下一次配對，請再試一次。');
+  }
+}
+
+function unlockMatchSound() {
+  if (!('AudioContext' in window || 'webkitAudioContext' in window)) return;
+  const AudioContextClass = window.AudioContext || window.webkitAudioContext;
+  if (!matchAudioContext) matchAudioContext = new AudioContextClass();
+  if (matchAudioContext.state === 'suspended') void matchAudioContext.resume();
+}
+
+function playMatchSound() {
+  if (!matchAudioContext || matchAudioContext.state !== 'running') return;
+  const now = matchAudioContext.currentTime;
+  [659.25, 880].forEach((frequency, index) => {
+    const oscillator = matchAudioContext.createOscillator();
+    const volume = matchAudioContext.createGain();
+    const start = now + index * 0.16;
+    oscillator.type = 'sine';
+    oscillator.frequency.value = frequency;
+    volume.gain.setValueAtTime(0.0001, start);
+    volume.gain.exponentialRampToValueAtTime(0.12, start + 0.025);
+    volume.gain.exponentialRampToValueAtTime(0.0001, start + 0.22);
+    oscillator.connect(volume);
+    volume.connect(matchAudioContext.destination);
+    oscillator.start(start);
+    oscillator.stop(start + 0.23);
+  });
 }
 
 function showChatScreen() {
@@ -164,9 +256,31 @@ function showChatScreen() {
   document.getElementById("chatPanel").hidden = false;
   document.body.classList.remove("setup-mode");
   document.body.classList.add("chat-mode");
+  matchButton.textContent = "✦　已配對";
+  document.getElementById("matchStatus").textContent = "";
+}
+
+function showSetupScreen() {
+  document.getElementById("chatPanel").hidden = true;
+  document.getElementById("setupPanel").hidden = false;
+  document.body.classList.remove("chat-mode");
+  document.body.classList.add("setup-mode");
+  if (activeRoomId) {
+    matchButton.textContent = "↩　返回目前聊天室";
+    matchButton.disabled = false;
+    document.getElementById("matchStatus").textContent = "你仍在聊天室中，點擊下方按鈕可回到對話。";
+  } else {
+    matchButton.textContent = "✦　開始匿名配對";
+    matchButton.disabled = false;
+  }
 }
 
 async function activateRoom(result) {
+  partnerLeft = false;
+  partnerPresenceSeen = false;
+  clearTimeout(partnerLeaveTimer);
+  $('partnerLeftNotice').hidden = true;
+  ['messageInput', 'sendBtn', 'photoBtn', 'voiceBtn', 'emojiBtn'].forEach((id) => { $(id).disabled = false; });
   showChatScreen();
   document.getElementById("matchStatus").textContent = "";
   activeRoomId = result.matched_room_id;
@@ -184,6 +298,7 @@ async function activateRoom(result) {
   setChatStatus('已配對，現在可以聊天', true);
   await loadMessages();
   await subscribeToRoom();
+  playMatchSound();
   toast(`已配對成功，和 ${partner.nickname} 打聲招呼吧！`);
 }
 
@@ -232,6 +347,7 @@ async function ensureProfile() {
 async function startMatching() {
   if (!user) return toast('連線尚未完成，請稍後再試。');
   if (activeRoomId) return toast('你目前已在聊天室中。');
+  unlockMatchSound();
   try {
     const ready = await ensureProfile();
     if (!ready) return;
@@ -260,6 +376,7 @@ async function startMatching() {
 async function sendText() {
   const body = messageInput.value.trim();
   if (!body) return;
+  if (partnerLeft) return toast('對方已離開，請繼續配對下一位。');
   if (body.length > 2000) return toast('訊息最多 2,000 字。');
   if (!activeRoomId) return toast('請先開始配對，再傳送訊息。');
   const { data, error } = await supabase.from('messages').insert({
@@ -276,6 +393,7 @@ function extensionFor(file) {
 }
 
 async function sendMedia(file, type) {
+  if (partnerLeft) return toast('對方已離開，請繼續配對下一位。');
   if (!activeRoomId) return toast('請先開始配對，再傳送媒體。');
   if (file.size > MAX_FILE_SIZE) return toast('檔案超過 5 MB，請選擇較小的檔案。');
   const path = `${activeRoomId}/${user.id}_${crypto.randomUUID()}.${extensionFor(file)}`;
@@ -352,7 +470,12 @@ document.querySelectorAll('[data-group="gender"]').forEach((chip) => {
   });
 });
 
-document.getElementById('matchBtn').addEventListener('click', startMatching);
+document.getElementById('matchBtn').addEventListener('click', () => {
+  if (activeRoomId) showChatScreen();
+  else void startMatching();
+});
+document.getElementById('backToSetupBtn').addEventListener('click', showSetupScreen);
+document.getElementById('nextMatchBtn').addEventListener('click', () => { void startNextMatch(); });
 function saveProfileDraft() {
   const draft = {
     nickname: $('nicknameInput').value,
@@ -437,6 +560,6 @@ $('voiceBtn').addEventListener('click', async () => {
   }
 });
 $('emojiBtn').addEventListener('click', () => { messageInput.value += '☺'; messageInput.focus(); });
-document.querySelector('.headright').addEventListener('click', () => toast('你可以隨時離開或檢舉不適內容。'));
+document.querySelector('.headright').addEventListener('click', showSetupScreen);
 
 void initialize();
