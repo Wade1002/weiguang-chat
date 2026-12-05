@@ -39,8 +39,10 @@ function setChatStatus(text, online = false) {
   if (status) status.innerHTML = `<i class="${online ? 'online-dot' : ''}"></i>${text}`;
 }
 
-function setChatHeader(name, bio = '', avatarUrl = null) {
+function setChatHeader(name, gender = null, bio = '', avatarUrl = null) {
   $('peerName').textContent = name;
+  const genderLabels = { male: '男生', female: '女生', other: '其他', prefer_not_to_say: '不透露性別' };
+  $('peerGender').textContent = genderLabels[gender] || '未提供性別';
   $('peerBio').textContent = bio || '對方還沒有填寫自我介紹。';
   $('peerBio').title = bio || '';
   $('peerAvatar').replaceChildren();
@@ -381,7 +383,7 @@ async function activateRoom(result) {
     try { avatarUrl = await signedMediaUrl(partner.avatar_path); }
     catch (error) { console.error('載入對方頭貼失敗', error); }
   }
-  setChatHeader(partner.nickname, partner.bio, avatarUrl);
+  setChatHeader(partner.nickname, partner.gender, partner.bio, avatarUrl);
   setChatStatus('已配對，現在可以聊天', true);
   await loadMessages();
   await subscribeToRoom();
@@ -403,22 +405,11 @@ async function pollForMatch() {
 }
 
 async function ensureProfile() {
-  const gender = $('ownGender').value;
-  if (!gender) {
-    toast('請先選擇你的性別，才能進行配對。');
-    $('ownGender').focus();
-    return false;
-  }
-  const nickname = $('nicknameInput').value.trim();
-  if (!nickname) {
-    toast('請輸入匿名暱稱。');
-    $('nicknameInput').focus();
-    return false;
-  }
-  const safeNickname = nickname.slice(0, 30);
+  const gender = $('ownGender').value || null;
+  const nickname = $('nicknameInput').value.trim().slice(0, 30) || '匿名使用者';
   const nextProfile = {
     user_id: user.id,
-    nickname: safeNickname.slice(0, 30),
+    nickname,
     gender,
     looking_for: selectedLookingFor(),
     bio: $('bio').value.trim().slice(0, 80) || null,
