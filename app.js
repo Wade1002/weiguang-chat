@@ -179,7 +179,7 @@ async function subscribeToRoom() {
       partnerLeaveTimer = setTimeout(() => {
         const presence = messageChannel?.presenceState() || {};
         const hasPartner = Object.entries(presence).some(([key, entries]) => key !== user.id && entries.length);
-        if (activeRoomId === roomId && partnerPresenceSeen && !hasPartner) handlePartnerLeft();
+        if (activeRoomId === roomId && !hasPartner) handlePartnerLeft();
       }, 20000);
     });
 }
@@ -188,6 +188,9 @@ function handlePartnerLeft() {
   if (!activeRoomId || partnerLeft) return;
   partnerLeft = true;
   clearTimeout(partnerLeaveTimer);
+  if (recorder?.state === 'recording') recorder.stop();
+  $('voiceBtn').textContent = '♫';
+  $('voiceBtn').classList.remove('recording');
   setChatStatus('對方已離開聊天室');
   $('partnerLeftNotice').hidden = false;
   ['messageInput', 'sendBtn', 'photoBtn', 'voiceBtn', 'emojiBtn'].forEach((id) => { $(id).disabled = true; });
