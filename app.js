@@ -228,6 +228,41 @@ async function startNextMatch() {
   }
 }
 
+async function leaveCurrentChat() {
+  if (!activeRoomId) return;
+  if (!window.confirm('確定要離開目前的聊天室嗎？')) return;
+  const leaveButton = $('leaveChatBtn');
+  const roomId = activeRoomId;
+  leaveButton.disabled = true;
+  leaveButton.textContent = '離開中…';
+  try {
+    const { error } = await supabase.rpc('leave_chat_room', { p_room_id: roomId });
+    if (error) throw error;
+    clearTimeout(partnerLeaveTimer);
+    if (messageChannel) {
+      try { await supabase.removeChannel(messageChannel); }
+      catch (error) { console.warn('離開聊天室後清理即時連線失敗', error); }
+    }
+    messageChannel = null;
+    activeRoomId = null;
+    partner = null;
+    partnerLeft = false;
+    partnerPresenceSeen = false;
+    $('partnerLeftNotice').hidden = true;
+    setChatHeader('尚未配對');
+    setChatStatus('尚未配對');
+    renderEmptyState('選擇配對對象後，按下開始匿名配對。');
+    showSetupScreen();
+    toast('已離開聊天室');
+  } catch (error) {
+    console.error('離開聊天室失敗', error);
+    toast(error.message || '離開失敗，請再試一次。');
+  } finally {
+    leaveButton.disabled = false;
+    leaveButton.textContent = '離開聊天室';
+  }
+}
+
 function unlockMatchSound() {
   if (!('AudioContext' in window || 'webkitAudioContext' in window)) return;
   const AudioContextClass = window.AudioContext || window.webkitAudioContext;
@@ -268,14 +303,9 @@ function showSetupScreen() {
   document.getElementById("setupPanel").hidden = false;
   document.body.classList.remove("chat-mode");
   document.body.classList.add("setup-mode");
-  if (activeRoomId) {
-    matchButton.textContent = "↩　返回目前聊天室";
-    matchButton.disabled = false;
-    document.getElementById("matchStatus").textContent = "你仍在聊天室中，點擊下方按鈕可回到對話。";
-  } else {
-    matchButton.textContent = "✦　開始匿名配對";
-    matchButton.disabled = false;
-  }
+  matchButton.textContent = "✦　開始匿名配對";
+  matchButton.disabled = false;
+  document.getElementById("matchStatus").textContent = "";
 }
 
 async function activateRoom(result) {
@@ -477,7 +507,7 @@ document.getElementById('matchBtn').addEventListener('click', () => {
   if (activeRoomId) showChatScreen();
   else void startMatching();
 });
-document.getElementById('backToSetupBtn').addEventListener('click', showSetupScreen);
+document.getElementById('leaveChatBtn').addEventListener('click', () => { void leaveCurrentChat(); });
 document.getElementById('nextMatchBtn').addEventListener('click', () => { void startNextMatch(); });
 function saveProfileDraft() {
   const draft = {
